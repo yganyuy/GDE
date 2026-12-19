@@ -219,7 +219,13 @@ instance binding。引擎真正销毁其中任意一个对象时，free 回调�
 
 ---
 
-## 5. 性能说明（未做基准测试，不声称具体毫秒数）
+## 5. 性能说明与实测记录
+
+测试设备硬件、原始日志、实测结果和已知限制见
+[`docs/performance-test-report.md`](docs/performance-test-report.md)。下面说明的是成本模型；报告记录的是
+这台测试机上实际观察到的数据。
+
+
 
 - 成员读写：插件零开销，成员就是原生 `Node` 引用。
 - 完全没用双链的节点：零开销，没有回调、没有轮询、没有逐节点登记。
@@ -402,8 +408,11 @@ func _on_target_native_deleted() -> void:
 
 更完整的冒烟测试（扫描模式、精确模式、值校验、空参数/重复删除/未注册节点、引用者先删，以及
 自动模式的原生 free、queue_free、引用者销毁、换父节点）位于 `addons/bsl/tests/bsl_test.gd`；
-把 `addons/bsl` 复制进项目后可以运行 `addons/bsl/tests/bsl_test.tscn`。本仓库没有在这里编译或
-运行过，编译与测试由使用者完成。
+把 `addons/bsl` 复制进项目后可以运行 `addons/bsl/tests/bsl_test.tscn`。批量生成、批量建链和
+批量删除两种模式的交互式性能测试位于 `addons/bsl/tests/bsl_benchmark.tscn`。带频繁换目标、
+短时间批量单位死亡和高扇入目标删除的 RTS 风格压力场景位于
+`addons/bsl/tests/bsl_rts_benchmark.tscn`。本仓库没有在这里编译或运行过，编译与测试由使用者
+完成。
 
 ---
 

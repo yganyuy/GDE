@@ -258,7 +258,13 @@ check. Only auto links are auto-cleaned; explicit links still follow the explici
 
 ---
 
-## 5. Performance notes (no benchmarks are claimed here)
+## 5. Performance notes and measured test report
+
+Hardware details, raw logs, measured results and known limits for this project's test runs are in
+[`docs/performance-test-report.md`](docs/performance-test-report.md). The notes below describe the
+cost model; the report records what was actually observed on the test machine.
+
+
 
 - Member read/write: zero plugin overhead; the member is a native `Node` reference.
 - Nodes that never use BSL: zero overhead; no callbacks, no polling, no per-node registration.
@@ -457,8 +463,12 @@ func _on_target_native_deleted() -> void:
 A more complete smoke test (scan mode, explicit mode, value guard, null/repeated/unregistered
 cases, owner-first deletion, native free, queue_free, owner destruction and reparenting for auto
 links) lives in `addons/bsl/tests/bsl_test.gd` and can be run from
-`addons/bsl/tests/bsl_test.tscn` after copying `addons/bsl` into a project. This repository has not
-compiled or run it; the user is expected to compile and run it.
+`addons/bsl/tests/bsl_test.tscn` after copying `addons/bsl` into a project. An interactive
+performance test with batch generation/linking/deletion buttons for both modes is at
+`addons/bsl/tests/bsl_benchmark.tscn`. An RTS-style stress scene with frequent retargeting,
+short-burst unit deaths and high fan-in target deletion is at
+`addons/bsl/tests/bsl_rts_benchmark.tscn`. This repository has not compiled or run them; the user is
+expected to compile and run them.
 
 ---
 
