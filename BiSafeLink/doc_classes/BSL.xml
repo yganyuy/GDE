@@ -4,13 +4,15 @@
 		双向安全链接（双链 / BiSafeLink）的静态入口。
 	</brief_description>
 	<description>
-		把引用者（owner）和被指向者（target）登记为一条显式链接。读取链接成员时仍然是普通的原生 [Node] 引用，没有包装器、没有每帧查表。
+		把引用者（owner）和被指向者（target）登记为一条链接。读取链接成员时仍然是普通的原生 [Node] 引用，没有包装器、没有每帧查表，也不会创建任何节点。
 		[br][br]
-		只有通过 [method slink] 建立的链接、并且被指向者通过 [method sdel] 删除时，引用者成员才会被自动置空。直接使用原生 [code]queue_free()[/code]、场景卸载或其他方式删除节点会绕过契约，成员不会被自动清理。
+		本类提供两种链接模式：
+		[br]1. [b]显式模式[/b]：用 [method slink] 建链，用 [method sdel] 删除。只有被指向者走 [method sdel] 删除时，引用者成员才会同步置空；直接用原生 [code]queue_free()[/code]、[code]free()[/code]、场景卸载等方式删除会绕过契约，显式链接不会被清理。
+		[br]2. [b]自动模式[/b]：用 [method alink] 建链。目标或引用者被引擎以任何方式销毁时，通过 GDExtension 的原生对象销毁回调自动清理，不需要调用 [method sdel]，适合 UI、半成品项目或其他不方便替换删除管线的场景。
 		[br][br]
-		只有直接成员变量会被保证处理；局部变量、数组、字典、资源或嵌套对象中的引用不会被追踪。目标删除前会再次比较当前值，只有成员仍指向该目标时才会置空。
+		两种模式都只保证处理[b]直接成员变量[/b]；局部变量、数组、字典、资源或嵌套对象中的引用不会被追踪。销毁/删除前会再次比较当前值，只有成员仍指向该目标时才会置空。
 		[br][br]
-		[b]典型用法：[/b]
+		[b]典型用法（显式模式）：[/b]
 		[codeblock]
 		var a: Node = null
 		var b: Node = null
@@ -22,8 +24,27 @@
 		    b = BSL.slink(self, target, "b")        # 精确模式
 		    BSL.sdel(target)                        # 同步清空 a、b，然后自动排队删除
 		[/codeblock]
+		[b]典型用法（自动模式，推荐给 UI）：[/b]
+		[codeblock]
+		var target_ref: Node = null
+
+		func _ready() -> void:
+		    var target: Node = Node.new()
+		    add_child(target)
+		    target_ref = BSL.alink(self, target, "target_ref")
+		    target.queue_free()                     # 不需要 BSL.sdel
+		[/codeblock]
 		[br][br]
-		[b]注意：[/b]本插件非线程安全；不要在遍历数组/字典时删除目标，也不要用信号或析构回调代替 [method sdel]。
+		[b]自动模式的已知风险与边界：[/b]
+		[br]- 自动清理发生在引擎对象销毁回调中。此时修改引用者的 GDScript 成员可能触发 setter，属于销毁期重入；请先用项目实际场景验证，尤其是引用者和目标同一帧销毁、整个场景卸载的情况。
+		[br]- 自动模式依赖 GDExtension 的 instance binding 回调；不同 Godot 版本的引擎行为需要实测。本插件按 Godot 4.5+ API 编译，目标工程应在 4.8 等实际版本上验证销毁行为。
+		[br]- 引用者和目标同一帧被销毁时，清理按实际回调顺序进行；已经进入销毁流程的引用者可能被跳过，无法保证每个成员都逐个置空（对象本身也会一起销毁）。
+		[br]- 节点只是被 [code]remove_child()[/code] 或换父节点时[b]不会[/b]清空自动链接；只有真正的对象销毁才会触发。对象仍存活时成员仍然是有效引用。
+		[br]- 自动模式会给参与链接的 owner 和 target 各挂一份原生 instance binding。插件卸载时仍有存活对象可能留下指向已卸载代码的回调；本插件 [code]reloadable = false[/code]，不要在插件卸载过程中保留活动自动链接。
+		[br]- 同一成员混用显式与自动模式时，只有新模式的同类旧登记会被替换；旧模式的登记可能保留到旧目标销毁，值校验会阻止误清，但不会自动移除另一模式的全部簿记。
+		[br]- 自动模式同样不是线程安全的，也不能跨进程使用；目标只是离开场景树但未销毁时不会自动置空。
+		[br][br]
+		[b]通用注意：[/b]本插件非线程安全；建链、删除和自动清理都应在主线程完成。
 	</description>
 	<tutorials>
 	</tutorials>
@@ -34,40 +55,66 @@
 			<param index="1" name="target" type="Node" />
 			<param index="2" name="member_name" type="StringName" default="&quot;&quot;" />
 			<description>
-				建立一条从 [param owner] 到 [param target] 的安全链接，并返回 [param target] 本身。
+				建立一条从 [param owner] 到 [param target] 的[b]显式[/b]安全链接，并返回 [param target] 本身。显式链接需要由 [method sdel] 清理；目标走原生删除方式时不会被清理。
 				[br][br]
 				[param member_name] 为空时是扫描模式：首次为某个 [param owner] 建链时扫描并缓存它的直接脚本成员，删除目标时把当前值仍等于目标的成员置空。
-				传入成员名时是精确模式：删除时只检查并置空指定成员，成本更低。同一个成员改指向新目标时会替换旧登记。
+				传入成员名时是精确模式：删除时只检查并置空指定成员，成本更低。同一个成员改指向新目标时会替换旧的显式登记。
 				[br][br]
-				当 [param owner] 或 [param target] 为空/无效，或任意一方已经调用过 [method sdel] 或已被 [code]queue_free()[/code] 排队时，返回 [code]null[/code] 且不建链。
+				当 [param owner] 或 [param target] 为空/无效，或任意一方已经调用过 [method sdel]、正在自动销毁或已被 [code]queue_free()[/code] 排队时，返回 [code]null[/code] 且不建链。
+				[br][br]
+				如果目标同时有自动链接，原生销毁时只会自动清理 [method alink] 建立的部分；[method slink] 建立的部分仍遵守显式契约。
+			</description>
+		</method>
+		<method name="alink" qualifiers="static">
+			<return type="Node" />
+			<param index="0" name="owner" type="Node" />
+			<param index="1" name="target" type="Node" />
+			<param index="2" name="member_name" type="StringName" default="&quot;&quot;" />
+			<description>
+				建立一条从 [param owner] 到 [param target] 的[b]自动[/b]链接，并返回 [param target] 本身。自动链接在目标或引用者被引擎真正销毁时自动清理，不需要调用 [method sdel]；目标仅被 [code]remove_child()[/code] 或换父节点不会清理。
+				[br][br]
+				参数和两种模式与 [method slink] 相同：成员名为空时扫描并缓存引用者的直接脚本成员；传入成员名时只处理指定成员。目标销毁时会再次比较成员当前值，避免误清新目标；引用者销毁时会摘除它自己的出边登记。
+				[br][br]
+				当 [param owner] 或 [param target] 为空/无效，或任意一方已经调用过 [method sdel]、正在自动销毁或已被 [code]queue_free()[/code] 排队时，返回 [code]null[/code] 且不建链。
+				[br][br]
+				自动模式会给参与链接的 owner 和 target 各挂一份 GDExtension instance binding，因此每个参与节点会有少量额外内存开销；读取成员仍然没有开销，也没有每帧轮询或信号连接。它不会创建节点，也不会包装 [Node]。
+				[br][br]
+				[b]风险：[/b]自动清理发生在原生对象销毁回调里，可能触发 GDScript setter；请阅读类描述中的“自动模式的已知风险与边界”，并在实际 Godot 版本和销毁顺序下验证。
 			</description>
 		</method>
 		<method name="sdel" qualifiers="static">
 			<return type="void" />
 			<param index="0" name="node" type="Node" />
 			<description>
-				安全删除入口。[param node] 指向的所有引用者成员会同步置空（置空前做值校验），同时摘除 [param node] 自己作为引用者的出边。
+				安全删除入口。[param node] 指向的所有引用者成员会同步置空（置空前做值校验），同时摘除 [param node] 自己作为引用者的出边；显式链接和自动链接都会在这里同步清理。
 				[br][br]
 				清链后会自动把本次删除缓冲里的节点交给 [code]queue_free()[/code]，无需手动调用 [method flush_sdel]；[code]queue_free()[/code] 由引擎延迟到本帧末释放。对同一个节点重复调用是安全的；传入 [code]null[/code] 是空操作；对没有链接的合法节点调用会照常把它排队删除。
 				[br][br]
-				[b]注意：[/b][param node] 必须是显式使用双链的节点；用原生 [code]queue_free()[/code] 删除的节点不会触发自动置空。
+				[b]注意：[/b]自动模式不需要 [method sdel]；只有显式 [method slink] 链接要求目标或引用者通过 [method sdel] 删除。用原生 [code]queue_free()[/code] 删除显式链接的节点不会触发自动置空。
 			</description>
 		</method>
 		<method name="is_slink" qualifiers="static">
 			<return type="bool" />
 			<param index="0" name="node" type="Node" />
 			<description>
-				判断 [param node] 是否参与安全链接：作为引用者有出边、作为目标有入边，或正处于一次 [method sdel] 清表过程中时返回 [code]true[/code]；节点为空/无效或没有任何登记时返回 [code]false[/code]。[method sdel] 结束后链接已被清除，此处返回 [code]false[/code]。
+				判断 [param node] 是否参与任意安全链接：显式或自动链接的引用者/目标、正在删除的节点或正在自动销毁的节点都返回 [code]true[/code]；节点为空/无效或没有任何登记时返回 [code]false[/code]。
 				[br][br]
-				只做 O(1) 的表查询，不修改链接，也不会创建节点。示例分支：[code]if BSL.is_slink(self): BSL.sdel(self) else: queue_free()[/code]。
+				只做 O(1) 的表查询，不修改链接，也不会创建节点。想区分自动模式时使用 [method is_alink]。
+			</description>
+		</method>
+		<method name="is_alink" qualifiers="static">
+			<return type="bool" />
+			<param index="0" name="node" type="Node" />
+			<description>
+				判断 [param node] 是否参与自动链接（[method alink]）：作为自动链接的引用者或目标，或正处于自动销毁清理过程中时返回 [code]true[/code]；否则返回 [code]false[/code]。这是 O(1) 查询，不修改任何状态。
 				[br][br]
-				[b]注意：[/b]只判断“被指向”是不够的；只作为引用者存在的节点也必须返回 [code]true[/code]，否则它会误走原生 [code]queue_free()[/code] 而留下出边登记。
+				它不返回显式 [method slink] 的状态；要判断是否参与任意链接，请使用 [method is_slink]。
 			</description>
 		</method>
 		<method name="flush_sdel" qualifiers="static">
 			<return type="void" />
 			<description>
-				手动刷新删除缓冲的兼容入口。[method sdel] 已经会在本次调用结束时自动刷新，所以正常情况下不需要调用本方法；缓冲为空时调用是安全的空操作。
+				手动刷新 [method sdel] 删除缓冲的兼容入口。[method sdel] 已经会在本次调用结束时自动刷新，所以正常情况下不需要调用本方法；缓冲为空时调用是安全的空操作。自动链接的销毁清理不经过这个缓冲。
 				[br][br]
 				真正把缓冲里的节点交给 [code]queue_free()[/code] 后，内存释放由引擎延迟到本帧末或延迟释放点，所以调用后当帧 [code]is_instance_valid()[/code] 仍可能为 [code]true[/code]。
 			</description>
