@@ -1,0 +1,2 @@
+# This directory is a standalone plugin source repository.
+# The surrounding Godot project ignores it. Copy addons/bsl to install.

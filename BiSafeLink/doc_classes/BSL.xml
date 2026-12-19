@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="BSL" inherits="RefCounted" version="4.5" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		双向安全链接（双链 / BiSafeLink）的静态入口。
+	</brief_description>
+	<description>
+		把引用者（owner）和被指向者（target）登记为一条显式链接。读取链接成员时仍然是普通的原生 [Node] 引用，没有包装器、没有每帧查表。
+		[br][br]
+		只有通过 [method slink] 建立的链接、并且被指向者通过 [method sdel] 删除时，引用者成员才会被自动置空。直接使用原生 [code]queue_free()[/code]、场景卸载或其他方式删除节点会绕过契约，成员不会被自动清理。
+		[br][br]
+		只有直接成员变量会被保证处理；局部变量、数组、字典、资源或嵌套对象中的引用不会被追踪。目标删除前会再次比较当前值，只有成员仍指向该目标时才会置空。
+		[br][br]
+		[b]典型用法：[/b]
+		[codeblock]
+		var a: Node = null
+		var b: Node = null
+
+		func _ready() -> void:
+		    var target: Node = Node.new()
+		    add_child(target)
+		    a = BSL.slink(self, target)             # 扫描模式
+		    b = BSL.slink(self, target, "b")        # 精确模式
+		    BSL.sdel(target)                        # 同步清空 a、b，然后自动排队删除
+		[/codeblock]
+		[br][br]
+		[b]注意：[/b]本插件非线程安全；不要在遍历数组/字典时删除目标，也不要用信号或析构回调代替 [method sdel]。
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="slink" qualifiers="static">
+			<return type="Node" />
+			<param index="0" name="owner" type="Node" />
+			<param index="1" name="target" type="Node" />
+			<param index="2" name="member_name" type="StringName" default="&quot;&quot;" />
+			<description>
+				建立一条从 [param owner] 到 [param target] 的安全链接，并返回 [param target] 本身。
+				[br][br]
+				[param member_name] 为空时是扫描模式：首次为某个 [param owner] 建链时扫描并缓存它的直接脚本成员，删除目标时把当前值仍等于目标的成员置空。
+				传入成员名时是精确模式：删除时只检查并置空指定成员，成本更低。同一个成员改指向新目标时会替换旧登记。
+				[br][br]
+				当 [param owner] 或 [param target] 为空/无效，或任意一方已经调用过 [method sdel] 或已被 [code]queue_free()[/code] 排队时，返回 [code]null[/code] 且不建链。
+			</description>
+		</method>
+		<method name="sdel" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="node" type="Node" />
+			<description>
+				安全删除入口。[param node] 指向的所有引用者成员会同步置空（置空前做值校验），同时摘除 [param node] 自己作为引用者的出边。
+				[br][br]
+				清链后会自动把本次删除缓冲里的节点交给 [code]queue_free()[/code]，无需手动调用 [method flush_sdel]；[code]queue_free()[/code] 由引擎延迟到本帧末释放。对同一个节点重复调用是安全的；传入 [code]null[/code] 是空操作；对没有链接的合法节点调用会照常把它排队删除。
+				[br][br]
+				[b]注意：[/b][param node] 必须是显式使用双链的节点；用原生 [code]queue_free()[/code] 删除的节点不会触发自动置空。
+			</description>
+		</method>
+		<method name="is_slink" qualifiers="static">
+			<return type="bool" />
+			<param index="0" name="node" type="Node" />
+			<description>
+				判断 [param node] 是否参与安全链接：作为引用者有出边、作为目标有入边，或正处于一次 [method sdel] 清表过程中时返回 [code]true[/code]；节点为空/无效或没有任何登记时返回 [code]false[/code]。[method sdel] 结束后链接已被清除，此处返回 [code]false[/code]。
+				[br][br]
+				只做 O(1) 的表查询，不修改链接，也不会创建节点。示例分支：[code]if BSL.is_slink(self): BSL.sdel(self) else: queue_free()[/code]。
+				[br][br]
+				[b]注意：[/b]只判断“被指向”是不够的；只作为引用者存在的节点也必须返回 [code]true[/code]，否则它会误走原生 [code]queue_free()[/code] 而留下出边登记。
+			</description>
+		</method>
+		<method name="flush_sdel" qualifiers="static">
+			<return type="void" />
+			<description>
+				手动刷新删除缓冲的兼容入口。[method sdel] 已经会在本次调用结束时自动刷新，所以正常情况下不需要调用本方法；缓冲为空时调用是安全的空操作。
+				[br][br]
+				真正把缓冲里的节点交给 [code]queue_free()[/code] 后，内存释放由引擎延迟到本帧末或延迟释放点，所以调用后当帧 [code]is_instance_valid()[/code] 仍可能为 [code]true[/code]。
+			</description>
+		</method>
+	</methods>
+	<members>
+	</members>
+	<signals>
+	</signals>
+	<constants>
+	</constants>
+</class>

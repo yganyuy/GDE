@@ -1,0 +1,13 @@
+build/
+.sconsign.dblite
+*.os
+*.obj
+*.o
+*.exp
+*.lib
+*.dll
+*.so
+*.dylib
+*.pdb
+*.ilk
+addons/bsl/bin/

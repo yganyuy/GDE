@@ -1,0 +1,103 @@
+#!/usr/bin/env python
+import os
+
+# Standalone BiSafeLink GDExtension build.
+# godot-cpp is searched in this order:
+#   1. GODOT_CPP_PATH environment variable
+#   2. ./godot-cpp (next to this SConstruct)
+#   3. ../godot-cpp (sibling of this repository)
+
+def _find_godot_cpp():
+    candidates = []
+    env_path = os.environ.get("GODOT_CPP_PATH")
+    if env_path:
+        candidates.append(env_path)
+    candidates.append("godot-cpp")
+    candidates.append(os.path.join("..", "godot-cpp"))
+    for candidate in candidates:
+        if candidate and os.path.isfile(os.path.join(candidate, "SConstruct")):
+            # Keep this path relative when possible: absolute paths with
+            # non-ASCII characters are fragile on Windows/MSVC. The response
+            # file encoding is also fixed below.
+            if os.path.isabs(candidate):
+                try:
+                    return os.path.relpath(candidate, os.getcwd())
+                except ValueError:
+                    return candidate
+            return candidate
+    raise RuntimeError(
+        "godot-cpp was not found. Place it at ./godot-cpp or ../godot-cpp, "
+        "or set the GODOT_CPP_PATH environment variable."
+    )
+
+
+godot_cpp_path = _find_godot_cpp()
+
+obj_dir = "build/obj"
+VariantDir(obj_dir, "src", duplicate=0)
+
+# SCons 4.11 writes long-command response files as UTF-8 *without BOM* by
+# default. MSVC's cl.exe/lib.exe/link.exe expect ANSI, UTF-16, or UTF-8 with a
+# BOM; with a Chinese workspace path the default produces a garbled path and
+# "LNK1104: cannot open file". Create the environment before godot-cpp's
+# SConstruct runs so godot-cpp's own builders inherit the system ANSI encoding
+# used by response files on this machine.
+if os.name == "nt":
+    env = Environment(tools=["default"], PLATFORM="")
+    # "mbcs" always means the system ANSI code page, even if Python is started
+    # in UTF-8 mode (locale.getpreferredencoding() can return "utf-8" there).
+    env["TEMPFILEENCODING"] = "mbcs"
+    Export("env")
+
+env = SConscript(os.path.join(godot_cpp_path, "SConstruct"))
+
+env.Append(CPPPATH=["src/"])
+
+# MSVC: make the compiler read sources as UTF-8 (harmless if already set).
+if env["platform"] == "windows":
+    env.Append(CCFLAGS=["/utf-8"])
+
+sources = []
+headers = []
+for root, dirs, files in os.walk("src"):
+    dirs[:] = [d for d in dirs if not d.startswith(".")]
+    for file in files:
+        if file.endswith(".cpp"):
+            rel_path = os.path.relpath(os.path.join(root, file), "src")
+            sources.append(os.path.join(obj_dir, rel_path))
+        elif file.endswith(".h") or file.endswith(".hpp"):
+            rel_path = os.path.relpath(os.path.join(root, file), "src")
+            headers.append(os.path.join(obj_dir, rel_path))
+
+# Rebuild when a header changes.
+for src in sources:
+    env.Depends(src, headers)
+
+# Compile the class reference XML into the debug/editor library so Godot's
+# integrated help (F1 / Ctrl+Click) can show BSL documentation.
+# Release templates do not need the docs.
+if env["target"] in ["editor", "template_debug"]:
+    try:
+        os.makedirs("build/doc_gen", exist_ok=True)
+        doc_data = env.GodotCPPDocData(
+            "build/doc_gen/doc_data.gen.cpp",
+            source=Glob("doc_classes/*.xml"),
+        )
+        sources.append(doc_data)
+    except AttributeError:
+        print("Not including class reference: GodotCPPDocData builder is unavailable.")
+
+# Library file name follows the godot-cpp convention:
+#   <prefix>bsl.<platform>.<target>.<arch>.<ext>
+if env["platform"] in ("android", "linux"):
+    _prefix = "lib"
+else:
+    _prefix = env.subst("$SHLIBPREFIX")
+
+lib_filename = "{}bsl{}{}".format(_prefix, env["suffix"], env.subst("$SHLIBSUFFIX"))
+out_dir = os.path.join("addons", "bsl", "bin", env["platform"])
+os.makedirs(out_dir, exist_ok=True)
+
+library = env.SharedLibrary(os.path.join(out_dir, lib_filename), source=sources)
+
+Default(library)
